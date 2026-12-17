@@ -7,7 +7,7 @@
   <meta name="description" content="fileYi：拖一下，文件就传到局域网里的另一台设备。">
   <title>fileYi · 局域网快传</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/styles.css?v=1.0.0">
+  <link rel="stylesheet" href="/static/styles.css?v=1.1.0">
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true" focusable="false">
@@ -153,9 +153,12 @@
                 <button type="button" id="tabFiles" class="tab active" role="tab" aria-selected="true" data-tab="files">收到的文件 <span id="filesBadge" class="tab-badge">0</span></button>
                 <button type="button" id="tabTexts" class="tab" role="tab" aria-selected="false" data-tab="texts">文字 <span id="textsBadge" class="tab-badge">0</span></button>
               </div>
-              <button type="button" id="openInboxBtn" class="icon-btn icon-btn-sm" title="在运行 fileYi 的设备上打开接收文件夹" aria-label="打开接收文件夹">
-                <svg class="ic" aria-hidden="true"><use href="#i-folder"></use></svg>
-              </button>
+              <div class="inbox-actions">
+                <button type="button" id="clearInboxBtn" class="text-btn" hidden>清除记录</button>
+                <button type="button" id="openInboxBtn" class="icon-btn icon-btn-sm" title="在运行 fileYi 的设备上打开接收文件夹" aria-label="打开接收文件夹">
+                  <svg class="ic" aria-hidden="true"><use href="#i-folder"></use></svg>
+                </button>
+              </div>
             </header>
             <div id="inboxBody" class="panel-body inbox-body"></div>
           </section>
@@ -212,6 +215,6 @@
 
   <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
 
-  <script src="/static/app.js?v=1.0.0" defer></script>
+  <script src="/static/app.js?v=1.1.0" defer></script>
 </body>
 </html>

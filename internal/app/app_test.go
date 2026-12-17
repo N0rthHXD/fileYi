@@ -580,6 +580,128 @@ func TestTextTransfer(t *testing.T) {
 	}
 }
 
+func TestInboxAndMessageRecordCleanup(t *testing.T) {
+	node := newTestNode(t, "")
+
+	status, body := uploadDirect(t, node, "cleanup/a.txt", []byte("aaa"), 3, false)
+	if status != http.StatusOK {
+		t.Fatalf("upload a status %d: %s", status, body)
+	}
+	var firstFile struct {
+		File InboundRecord `json:"file"`
+	}
+	if err := json.Unmarshal(body, &firstFile); err != nil {
+		t.Fatal(err)
+	}
+	status, body = uploadDirect(t, node, "cleanup/b.txt", []byte("bbb"), 3, false)
+	if status != http.StatusOK {
+		t.Fatalf("upload b status %d: %s", status, body)
+	}
+	var secondFile struct {
+		File InboundRecord `json:"file"`
+	}
+	if err := json.Unmarshal(body, &secondFile); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, text := range []string{"第一条文字", "第二条文字"} {
+		status, body = postJSON(t, node.client, node.baseURL+"/api/receive-text", map[string]string{
+			"text": text, "senderName": "测试设备", "senderId": "peer-x",
+		})
+		if status != http.StatusOK {
+			t.Fatalf("receive text status %d: %s", status, body)
+		}
+	}
+
+	st := node.state(t)
+	if len(st.Inbox) != 2 || len(st.Messages) != 2 {
+		t.Fatalf("unexpected initial state: inbox=%d messages=%d", len(st.Inbox), len(st.Messages))
+	}
+	firstMsgID, secondMsgID := st.Messages[0].ID, st.Messages[1].ID
+
+	// Remove a single inbox record; the saved file must remain on disk.
+	status, body = postJSON(t, node.client, node.baseURL+"/api/inbox/remove", map[string]string{"id": firstFile.File.ID})
+	if status != http.StatusOK {
+		t.Fatalf("remove inbox status %d: %s", status, body)
+	}
+	st = node.state(t)
+	if len(st.Inbox) != 1 || st.Inbox[0].ID != secondFile.File.ID {
+		t.Fatalf("inbox record not removed: %+v", st.Inbox)
+	}
+	if _, err := os.Stat(filepath.Join(node.inbox, "cleanup", "a.txt")); err != nil {
+		t.Fatalf("removing record must keep saved file: %v", err)
+	}
+	resp, err := node.client.Get(node.baseURL + "/api/inbox/" + firstFile.File.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("removed inbox record download status %d", resp.StatusCode)
+	}
+	status, _ = postJSON(t, node.client, node.baseURL+"/api/inbox/remove", map[string]string{"id": "missing"})
+	if status != http.StatusNotFound {
+		t.Fatalf("missing inbox record status %d", status)
+	}
+	status, _ = postJSON(t, node.client, node.baseURL+"/api/inbox/remove", map[string]string{"id": " "})
+	if status != http.StatusBadRequest {
+		t.Fatalf("empty inbox id status %d", status)
+	}
+
+	// Clear all inbox records.
+	status, body = postJSON(t, node.client, node.baseURL+"/api/inbox/clear", map[string]string{})
+	if status != http.StatusOK || !strings.Contains(string(body), `"removed":1`) {
+		t.Fatalf("clear inbox status %d: %s", status, body)
+	}
+	if len(node.state(t).Inbox) != 0 {
+		t.Fatalf("inbox records not cleared: %+v", node.state(t).Inbox)
+	}
+	if _, err := os.Stat(filepath.Join(node.inbox, "cleanup", "b.txt")); err != nil {
+		t.Fatalf("clearing records must keep saved file: %v", err)
+	}
+
+	// Remove a single text record.
+	status, body = postJSON(t, node.client, node.baseURL+"/api/messages/remove", map[string]string{"id": firstMsgID})
+	if status != http.StatusOK {
+		t.Fatalf("remove message status %d: %s", status, body)
+	}
+	st = node.state(t)
+	if len(st.Messages) != 1 || st.Messages[0].ID != secondMsgID {
+		t.Fatalf("message record not removed: %+v", st.Messages)
+	}
+	status, _ = postJSON(t, node.client, node.baseURL+"/api/messages/remove", map[string]string{"id": "missing"})
+	if status != http.StatusNotFound {
+		t.Fatalf("missing message status %d", status)
+	}
+
+	// Clear all text records.
+	status, body = postJSON(t, node.client, node.baseURL+"/api/messages/clear", map[string]string{})
+	if status != http.StatusOK || !strings.Contains(string(body), `"removed":1`) {
+		t.Fatalf("clear messages status %d: %s", status, body)
+	}
+	if len(node.state(t).Messages) != 0 {
+		t.Fatalf("message records not cleared: %+v", node.state(t).Messages)
+	}
+
+	// Cleanup is persisted across restarts.
+	node.close()
+	reloaded, err := New(Options{
+		DataDir:          filepath.Join(node.dir, "config"),
+		Host:             "127.0.0.1",
+		Port:             1,
+		DisableDiscovery: true,
+		Warn:             func(string, ...any) {},
+	})
+	if err != nil {
+		t.Fatalf("reload app: %v", err)
+	}
+	defer reloaded.Close()
+	stReloaded := reloaded.State()
+	if len(stReloaded.Inbox) != 0 || len(stReloaded.Messages) != 0 {
+		t.Fatalf("cleanup did not persist: inbox=%d messages=%d", len(stReloaded.Inbox), len(stReloaded.Messages))
+	}
+}
+
 func TestSettingsPersistenceAndManualPeerRemoval(t *testing.T) {
 	dir := t.TempDir()
 	node := newTestNode(t, dir)

@@ -1612,6 +1612,13 @@ button {
   gap: 8px;
 }
 
+.inbox-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
 .tabs {
   min-width: 0;
   display: flex;
@@ -1754,6 +1761,12 @@ button {
   color: var(--ink);
 }
 
+.inbox-item .icon-btn-sm.danger-btn:hover {
+  border-color: #f1c7be;
+  background: #fdece8;
+  color: var(--danger);
+}
+
 .inbox-item.incoming-item {
   margin-bottom: 4px;
   padding: 10px 9px;
@@ -1828,6 +1841,13 @@ button {
 .message-foot .sender {
   color: var(--ink-soft);
   font-weight: 600;
+}
+
+.message-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
 }
 
 .copy-btn {

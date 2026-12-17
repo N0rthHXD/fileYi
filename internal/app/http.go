@@ -46,6 +46,10 @@ func (a *App) routes() {
 	a.mux.HandleFunc("POST /api/text", a.handleSendText)
 	a.mux.HandleFunc("POST /api/receive-text", a.handleReceiveText)
 	a.mux.HandleFunc("GET /api/inbox/{id}", a.handleDownload)
+	a.mux.HandleFunc("POST /api/inbox/remove", a.handleRemoveInbox)
+	a.mux.HandleFunc("POST /api/inbox/clear", a.handleClearInbox)
+	a.mux.HandleFunc("POST /api/messages/remove", a.handleRemoveMessage)
+	a.mux.HandleFunc("POST /api/messages/clear", a.handleClearMessages)
 	a.mux.HandleFunc("POST /api/open-inbox", a.handleOpenInbox)
 	a.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "接口不存在")
@@ -404,6 +408,110 @@ func (a *App) handleDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", disposition)
 	http.ServeContent(w, r, rec.Name, info.ModTime(), f)
+}
+
+func (a *App) handleRemoveInbox(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := decodeJSON(r, 8<<10, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	id := strings.TrimSpace(req.ID)
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "缺少记录 ID")
+		return
+	}
+
+	a.mu.Lock()
+	removed := false
+	kept := make([]InboundRecord, 0, len(a.history))
+	for _, rec := range a.history {
+		if rec.ID == id {
+			removed = true
+			continue
+		}
+		kept = append(kept, rec)
+	}
+	if !removed {
+		a.mu.Unlock()
+		writeError(w, http.StatusNotFound, "接收记录不存在")
+		return
+	}
+	a.history = kept
+	if err := a.saveLocked(); err != nil {
+		a.warn("保存接收记录失败: %v", err)
+	}
+	a.mu.Unlock()
+
+	a.BroadcastState()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (a *App) handleClearInbox(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	removed := len(a.history)
+	a.history = []InboundRecord{}
+	if err := a.saveLocked(); err != nil {
+		a.warn("保存接收记录失败: %v", err)
+	}
+	a.mu.Unlock()
+
+	a.BroadcastState()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "removed": removed})
+}
+
+func (a *App) handleRemoveMessage(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := decodeJSON(r, 8<<10, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	id := strings.TrimSpace(req.ID)
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "缺少记录 ID")
+		return
+	}
+
+	a.mu.Lock()
+	removed := false
+	kept := make([]TextRecord, 0, len(a.messages))
+	for _, msg := range a.messages {
+		if msg.ID == id {
+			removed = true
+			continue
+		}
+		kept = append(kept, msg)
+	}
+	if !removed {
+		a.mu.Unlock()
+		writeError(w, http.StatusNotFound, "文字记录不存在")
+		return
+	}
+	a.messages = kept
+	if err := a.saveLocked(); err != nil {
+		a.warn("保存文字记录失败: %v", err)
+	}
+	a.mu.Unlock()
+
+	a.BroadcastState()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (a *App) handleClearMessages(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	removed := len(a.messages)
+	a.messages = []TextRecord{}
+	if err := a.saveLocked(); err != nil {
+		a.warn("保存文字记录失败: %v", err)
+	}
+	a.mu.Unlock()
+
+	a.BroadcastState()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "removed": removed})
 }
 
 func (a *App) handleOpenInbox(w http.ResponseWriter, r *http.Request) {

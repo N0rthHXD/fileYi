@@ -40,6 +40,7 @@
     filesBadge: $('#filesBadge'),
     textsBadge: $('#textsBadge'),
     openInboxBtn: $('#openInboxBtn'),
+    clearInboxBtn: $('#clearInboxBtn'),
     inboxBody: $('#inboxBody'),
     settingsModal: $('#settingsModal'),
     settingsForm: $('#settingsForm'),
@@ -571,6 +572,9 @@
     els.tabTexts.setAttribute('aria-selected', isFiles ? 'false' : 'true');
     els.tabFiles.classList.toggle('has-new', !isFiles && state.unseenInbox > 0);
     els.tabTexts.classList.toggle('has-new', isFiles && state.unseenTexts > 0);
+    const clearable = isFiles ? state.inbox.length : state.messages.length;
+    els.clearInboxBtn.hidden = clearable === 0;
+    els.clearInboxBtn.title = isFiles ? '清除所有收到的文件记录（不删除文件）' : '清除所有文字记录';
   }
 
   function switchInboxTab(tab) {
@@ -641,7 +645,10 @@
           <div class="inbox-name" title="${escapeHtml(display)}">${escapeHtml(display)}</div>
           <div class="inbox-meta">来自 <span class="sender">${escapeHtml(rec.sender)}</span> · ${escapeHtml(formatBytes(rec.size))} · ${escapeHtml(formatTime(rec.receivedAt))}</div>
         </div>
-        <a class="icon-btn icon-btn-sm" href="/api/inbox/${encodeURIComponent(rec.id)}" download="${escapeHtml(rec.name)}" title="下载文件" aria-label="下载 ${escapeHtml(rec.name)}">${svgIcon('download')}</a>
+        <div class="inbox-actions">
+          <a class="icon-btn icon-btn-sm" href="/api/inbox/${encodeURIComponent(rec.id)}" download="${escapeHtml(rec.name)}" title="下载文件" aria-label="下载 ${escapeHtml(rec.name)}">${svgIcon('download')}</a>
+          <button type="button" class="icon-btn icon-btn-sm danger-btn" data-remove-inbox="${escapeHtml(rec.id)}" title="移除记录（不删除文件）" aria-label="移除 ${escapeHtml(rec.name)} 的记录">${svgIcon('x')}</button>
+        </div>
       </div>`;
   }
 
@@ -651,9 +658,90 @@
         <p class="message-text">${escapeHtml(msg.text)}</p>
         <div class="message-foot">
           <span>来自 <span class="sender">${escapeHtml(msg.sender)}</span> · ${escapeHtml(formatTime(msg.receivedAt))}</span>
-          <button type="button" class="copy-btn" data-copy-id="${escapeHtml(msg.id)}">${svgIcon('copy')}复制</button>
+          <div class="message-actions">
+            <button type="button" class="copy-btn" data-copy-id="${escapeHtml(msg.id)}">${svgIcon('copy')}复制</button>
+            <button type="button" class="row-btn danger" data-remove-message="${escapeHtml(msg.id)}" title="移除记录" aria-label="移除该文字记录">${svgIcon('x')}</button>
+          </div>
         </div>
       </article>`;
+  }
+
+  async function removeInboxRecord(id) {
+    if (!id) return;
+    try {
+      const res = await fetch('/api/inbox/remove', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast(data.error || '移除记录失败', 'error');
+        return;
+      }
+      state.inbox = state.inbox.filter((rec) => rec.id !== id);
+      state.knownInboxIds.delete(id);
+      renderInbox();
+      updateInboxTabs();
+      toast('已移除接收记录', 'success');
+    } catch (_) {
+      toast('无法连接到本机服务，请稍后重试', 'error');
+    }
+  }
+
+  async function removeMessage(id) {
+    if (!id) return;
+    try {
+      const res = await fetch('/api/messages/remove', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast(data.error || '移除记录失败', 'error');
+        return;
+      }
+      state.messages = state.messages.filter((msg) => msg.id !== id);
+      state.knownMessageIds.delete(id);
+      renderInbox();
+      updateInboxTabs();
+      toast('已移除文字记录', 'success');
+    } catch (_) {
+      toast('无法连接到本机服务，请稍后重试', 'error');
+    }
+  }
+
+  async function clearInboxRecords(tab) {
+    const isFiles = tab === 'files';
+    const count = isFiles ? state.inbox.length : state.messages.length;
+    if (!count) return;
+    const prompt = isFiles
+      ? `确定清除全部 ${count} 条收到的文件记录吗？文件本身不会被删除。`
+      : `确定清除全部 ${count} 条文字记录吗？`;
+    if (!window.confirm(prompt)) return;
+    try {
+      const res = await fetch(isFiles ? '/api/inbox/clear' : '/api/messages/clear', { method: 'POST' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast(data.error || '清除记录失败', 'error');
+        return;
+      }
+      if (isFiles) {
+        state.inbox = [];
+        state.knownInboxIds.clear();
+        state.unseenInbox = 0;
+      } else {
+        state.messages = [];
+        state.knownMessageIds.clear();
+        state.unseenTexts = 0;
+      }
+      renderInbox();
+      updateInboxTabs();
+      toast(isFiles ? '已清除收到的文件记录' : '已清除文字记录', 'success');
+    } catch (_) {
+      toast('无法连接到本机服务，请稍后重试', 'error');
+    }
   }
 
   // ---------- Transfers ----------
@@ -1306,8 +1394,21 @@
 
     els.tabFiles.addEventListener('click', () => switchInboxTab('files'));
     els.tabTexts.addEventListener('click', () => switchInboxTab('texts'));
+    els.clearInboxBtn.addEventListener('click', () => clearInboxRecords(state.inboxTab));
 
     els.inboxBody.addEventListener('click', async (event) => {
+      const removeInboxBtn = event.target.closest('[data-remove-inbox]');
+      if (removeInboxBtn) {
+        removeInboxBtn.disabled = true;
+        await removeInboxRecord(removeInboxBtn.dataset.removeInbox);
+        return;
+      }
+      const removeMsgBtn = event.target.closest('[data-remove-message]');
+      if (removeMsgBtn) {
+        removeMsgBtn.disabled = true;
+        await removeMessage(removeMsgBtn.dataset.removeMessage);
+        return;
+      }
       const btn = event.target.closest('[data-copy-id]');
       if (!btn) return;
       const msg = state.messages.find((m) => m.id === btn.dataset.copyId);
